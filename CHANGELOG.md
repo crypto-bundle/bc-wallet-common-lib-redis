@@ -1,5 +1,11 @@
 # Change Log
 
+## [v0.0.12] - 21.12.2026
+### Changed
+* Bumped indirect dependencies to fix moderate Dependabot vulnerabilities:
+  * `golang.org/x/net` v0.33.0 -> v0.65.0
+  * `golang.org/x/sys` v0.28.0 -> v0.51.0
+
 ## [v0.0.11] - 21.12.2026
 ### Changed
 * Added support of Go 1.27.5
