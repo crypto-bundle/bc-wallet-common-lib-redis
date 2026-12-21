@@ -133,29 +133,18 @@ func TestNewConnectionLoggerHelper(t *testing.T) {
 
 	testCases := []struct {
 		name        string
-		helpers     []loggerHelperService
+		helper      loggerHelperService
 		expectUse   bool
 		expectCalls int
 	}{
 		{
-			name:      "default helper when omitted",
-			helpers:   nil,
-			expectUse: false,
-		},
-		{
 			name:      "default helper when explicit nil passed",
-			helpers:   []loggerHelperService{nil},
+			helper:    nil,
 			expectUse: false,
 		},
 		{
 			name:        "custom injected helper",
-			helpers:     []loggerHelperService{&stubLoggerHelper{}},
-			expectUse:   true,
-			expectCalls: 1,
-		},
-		{
-			name:        "first helper used when multiple provided",
-			helpers:     []loggerHelperService{&stubLoggerHelper{}, &stubLoggerHelper{}},
+			helper:      &stubLoggerHelper{},
 			expectUse:   true,
 			expectCalls: 1,
 		},
@@ -168,7 +157,7 @@ func TestNewConnectionLoggerHelper(t *testing.T) {
 			logBuilder := &stubLoggerFabric{handler: slog.NewTextHandler(io.Discard, nil)}
 			errFmtSvc := &stubErrorFormatter{}
 
-			conn := NewConnection(logBuilder, errFmtSvc, cfg, tCase.helpers...)
+			conn := NewConnection(logBuilder, errFmtSvc, cfg, tCase.helper)
 			if conn.lh == nil {
 				t.Fatal("expected non-nil logger helper")
 			}
@@ -188,9 +177,9 @@ func TestNewConnectionLoggerHelper(t *testing.T) {
 			}
 
 			if tCase.expectUse {
-				injected, ok := tCase.helpers[0].(*stubLoggerHelper)
+				injected, ok := tCase.helper.(*stubLoggerHelper)
 				if !ok {
-					t.Fatalf("expected stubLoggerHelper, got: %T", tCase.helpers[0])
+					t.Fatalf("expected stubLoggerHelper, got: %T", tCase.helper)
 				}
 
 				if injected.calls != tCase.expectCalls {
@@ -253,7 +242,7 @@ func TestConnectionConnectUnreachableRedis(t *testing.T) {
 	logBuilder := &stubLoggerFabric{handler: capturingHandler}
 	errFmtSvc := &stubErrorFormatter{}
 
-	conn := NewConnection(logBuilder, errFmtSvc, cfg)
+	conn := NewConnection(logBuilder, errFmtSvc, cfg, nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
