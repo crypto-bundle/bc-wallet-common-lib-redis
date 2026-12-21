@@ -146,22 +146,17 @@ func prepareClient(params *ConnectionParams) *redis.Client {
 }
 
 // NewConnection creates a connection manager to redis server.
-// A loggerHelperService is passed as a single argument to customize error logging.
-// If nil is passed, a default helper backed by errFmtSvc is used.
+// The loggerHelperService is a required dependency and must not be nil:
+// it is stored directly and used for error attribute formatting during logging.
 func NewConnection(
 	logBuilder loggerFabricService,
 	errFmtSvc errorFormatterService,
 	cfg redisConfigService,
 	loggerHelper loggerHelperService,
 ) *Connection {
-	var lhSvc loggerHelperService = newDefaultLoggerHelper(errFmtSvc)
-	if loggerHelper != nil {
-		lhSvc = loggerHelper
-	}
-
 	conn := &Connection{
 		l:  logBuilder.NewSlogNamedLoggerEntry(redisNameSpace),
-		lh: lhSvc,
+		lh: loggerHelper,
 		e:  errFmtSvc,
 		params: &ConnectionParams{
 			redisConfigService: cfg,

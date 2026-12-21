@@ -48,6 +48,113 @@ var (
 	_ loggerHelperService = (*stubLoggerHelper)(nil)
 )
 
+const errorFieldKey = "error"
+
+var _ errorFormatterService = (*stubErrorFormatter)(nil)
+
+type testCodedError struct {
+	code    int
+	message string
+	err     error
+}
+
+func (e *testCodedError) Error() string {
+	return e.message
+}
+
+func (e *testCodedError) Unwrap() error {
+	return e.err
+}
+
+type stubErrorFormatter struct {
+	errorOnlyCalls int
+}
+
+func (s *stubErrorFormatter) ErrWithCode(err error, code int) error {
+	if err == nil {
+		return nil
+	}
+
+	return &testCodedError{
+		code:    code,
+		message: fmt.Sprintf("%s (code %d)", err.Error(), code),
+		err:     err,
+	}
+}
+
+func (s *stubErrorFormatter) NewErrorWithCode(text string, code int) error {
+	return &testCodedError{
+		code:    code,
+		message: text,
+	}
+}
+
+func (s *stubErrorFormatter) ErrorGetCode(err error) int {
+	return s.ErrGetCode(err)
+}
+
+func (s *stubErrorFormatter) ErrGetCode(err error) int {
+	var codedErr *testCodedError
+	if errors.As(err, &codedErr) {
+		return codedErr.code
+	}
+
+	return 0
+}
+
+func (s *stubErrorFormatter) ErrorCodeIsOneOf(err error, codes ...int) (int, bool) {
+	return s.ErrCodeIsOneOf(err, codes...)
+}
+
+func (s *stubErrorFormatter) ErrCodeIsOneOf(err error, codes ...int) (int, bool) {
+	code := s.ErrGetCode(err)
+	for _, candidate := range codes {
+		if code != 0 && candidate == code {
+			return code, true
+		}
+	}
+
+	return 0, false
+}
+
+func (s *stubErrorFormatter) ErrorNoWrap(err error) error {
+	return err
+}
+
+func (s *stubErrorFormatter) ErrNoWrap(err error) error {
+	return s.ErrorNoWrap(err)
+}
+
+func (s *stubErrorFormatter) ErrorOnly(err error, details ...string) error {
+	if err == nil {
+		return nil
+	}
+
+	s.errorOnlyCalls++
+
+	if len(details) == 0 {
+		return fmt.Errorf("[stub_scope]: %w", err)
+	}
+
+	return fmt.Errorf("[stub_scope]: %w -> %s", err, strings.Join(details, ", "))
+}
+
+func (s *stubErrorFormatter) Error(err error, details ...string) error {
+	return s.ErrorOnly(err, details...)
+}
+
+func (s *stubErrorFormatter) Errorf(err error, format string, args ...interface{}) error {
+	return s.ErrorOnly(err, fmt.Sprintf(format, args...))
+}
+
+func (s *stubErrorFormatter) NewError(details ...string) error {
+	return errors.New("[stub_scope]: " + strings.Join(details, ", "))
+}
+
+func (s *stubErrorFormatter) NewErrorf(format string, args ...interface{}) error {
+	return s.NewError(fmt.Sprintf(format, args...))
+}
+
 type stubLoggerFabric struct {
 	handler slog.Handler
 }
@@ -125,86 +232,49 @@ func (h *capturingSlogHandler) snapshot() []slog.Record {
 	return append([]slog.Record(nil), h.records...)
 }
 
-func TestNewConnectionLoggerHelper(t *testing.T) {
+func TestNewConnectionStoresInjectedLoggerHelper(t *testing.T) {
 	t.Parallel()
 
 	baseErr := errors.New("connection refused")
 	cfg := &RedisConfig{Host: "127.0.0.1", Port: 6379}
 
-	testCases := []struct {
-		name        string
-		helper      loggerHelperService
-		expectUse   bool
-		expectCalls int
-	}{
-		{
-			name:      "default helper when explicit nil passed",
-			helper:    nil,
-			expectUse: false,
-		},
-		{
-			name:        "custom injected helper",
-			helper:      &stubLoggerHelper{},
-			expectUse:   true,
-			expectCalls: 1,
-		},
+	logBuilder := &stubLoggerFabric{handler: slog.NewTextHandler(io.Discard, nil)}
+	errFmtSvc := &stubErrorFormatter{}
+	helper := &stubLoggerHelper{}
+
+	conn := NewConnection(logBuilder, errFmtSvc, cfg, helper)
+	if conn.lh == nil {
+		t.Fatal("expected non-nil logger helper")
 	}
 
-	for _, tCase := range testCases {
-		t.Run(tCase.name, func(t *testing.T) {
-			t.Parallel()
+	if conn.lh != helper {
+		t.Fatalf("expected injected helper to be stored directly, got: %T", conn.lh)
+	}
 
-			logBuilder := &stubLoggerFabric{handler: slog.NewTextHandler(io.Discard, nil)}
-			errFmtSvc := &stubErrorFormatter{}
+	attr := conn.lh.ErrorAttr(baseErr)
+	if attr.Key != errorFieldKey || attr.Value.Kind() != slog.KindAny {
+		t.Fatalf("unexpected attr: %+v", attr)
+	}
 
-			conn := NewConnection(logBuilder, errFmtSvc, cfg, tCase.helper)
-			if conn.lh == nil {
-				t.Fatal("expected non-nil logger helper")
-			}
+	attrErr, ok := attr.Value.Any().(error)
+	if !ok {
+		t.Fatalf("expected error type in attr, got: %T", attr.Value.Any())
+	}
 
-			attr := conn.lh.ErrorAttr(baseErr)
-			if attr.Key != errorFieldKey || attr.Value.Kind() != slog.KindAny {
-				t.Fatalf("unexpected attr: %+v", attr)
-			}
+	if !errors.Is(attrErr, baseErr) {
+		t.Errorf("expected attr error to wrap %v, got %v", baseErr, attrErr)
+	}
 
-			attrErr, ok := attr.Value.Any().(error)
-			if !ok {
-				t.Fatalf("expected error type in attr, got: %T", attr.Value.Any())
-			}
+	if attrErr.Error() != "stub_helper: connection refused" {
+		t.Errorf("unexpected custom helper error message: %q", attrErr.Error())
+	}
 
-			if !errors.Is(attrErr, baseErr) {
-				t.Errorf("expected attr error to wrap %v, got %v", baseErr, attrErr)
-			}
+	if helper.calls != 1 {
+		t.Errorf("unexpected custom helper calls: %d, expected: 1", helper.calls)
+	}
 
-			if tCase.expectUse {
-				injected, ok := tCase.helper.(*stubLoggerHelper)
-				if !ok {
-					t.Fatalf("expected stubLoggerHelper, got: %T", tCase.helper)
-				}
-
-				if injected.calls != tCase.expectCalls {
-					t.Errorf("unexpected custom helper calls: %d, expected: %d", injected.calls, tCase.expectCalls)
-				}
-
-				if attrErr.Error() != "stub_helper: connection refused" {
-					t.Errorf("unexpected custom helper error message: %q", attrErr.Error())
-				}
-
-				if errFmtSvc.errorOnlyCalls != 0 {
-					t.Errorf("expected default formatter not to be called, got %d calls", errFmtSvc.errorOnlyCalls)
-				}
-
-				return
-			}
-
-			if attrErr.Error() != "[stub_scope]: connection refused" {
-				t.Errorf("unexpected default helper error message: %q", attrErr.Error())
-			}
-
-			if errFmtSvc.errorOnlyCalls != 1 {
-				t.Errorf("expected default formatter to be called once, got %d", errFmtSvc.errorOnlyCalls)
-			}
-		})
+	if errFmtSvc.errorOnlyCalls != 0 {
+		t.Errorf("expected formatter not to be called, got %d calls", errFmtSvc.errorOnlyCalls)
 	}
 }
 
@@ -241,8 +311,9 @@ func TestConnectionConnectUnreachableRedis(t *testing.T) {
 	capturingHandler := &capturingSlogHandler{}
 	logBuilder := &stubLoggerFabric{handler: capturingHandler}
 	errFmtSvc := &stubErrorFormatter{}
+	helper := &stubLoggerHelper{}
 
-	conn := NewConnection(logBuilder, errFmtSvc, cfg, nil)
+	conn := NewConnection(logBuilder, errFmtSvc, cfg, helper)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -281,7 +352,7 @@ func TestConnectionConnectUnreachableRedis(t *testing.T) {
 				return false
 			}
 
-			if !strings.HasPrefix(attrErr.Error(), "[stub_scope]:") {
+			if !strings.HasPrefix(attrErr.Error(), "stub_helper:") {
 				t.Errorf("unexpected formatted error message: %q", attrErr.Error())
 			}
 
@@ -293,7 +364,11 @@ func TestConnectionConnectUnreachableRedis(t *testing.T) {
 		t.Fatalf("expected error log record with %q attribute, records: %d", errorFieldKey, len(records))
 	}
 
-	if errFmtSvc.errorOnlyCalls != len(records) {
-		t.Errorf("unexpected formatter calls: %d, expected: %d", errFmtSvc.errorOnlyCalls, len(records))
+	if helper.calls != len(records) {
+		t.Errorf("unexpected helper calls: %d, expected: %d", helper.calls, len(records))
+	}
+
+	if errFmtSvc.errorOnlyCalls != 0 {
+		t.Errorf("expected formatter not to be called, got %d calls", errFmtSvc.errorOnlyCalls)
 	}
 }
