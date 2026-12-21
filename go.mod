@@ -1,6 +1,6 @@
 module github.com/crypto-bundle/bc-wallet-common-lib-redis
 
-go 1.23
+go 1.27.5
 
 require github.com/go-redis/redis/v8 v8.11.5
 
