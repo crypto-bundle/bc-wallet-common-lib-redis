@@ -47,8 +47,9 @@ type ConnectionParams struct {
 }
 
 type Connection struct {
-	l *slog.Logger
-	e errorFormatterService
+	l  *slog.Logger
+	e  errorFormatterService
+	lh loggerHelperService
 
 	params *ConnectionParams
 
@@ -96,7 +97,7 @@ func (c *Connection) Connect(ctx context.Context) (*Connection, error) {
 
 		_, err := client.Ping(ctx).Result()
 		if err != nil {
-			c.l.Error("unable ping redis. reconnecting...", slog.Any("error", err),
+			c.l.Error("unable ping redis. reconnecting...", c.lh.ErrorAttr(err),
 				slog.Int("iteration", try),
 				slog.Any("params", c.params))
 
@@ -150,8 +151,9 @@ func NewConnection(logBuilder loggerFabricService,
 	cfg redisConfigService,
 ) *Connection {
 	conn := &Connection{
-		l: logBuilder.NewSlogNamedLoggerEntry(redisNameSpace),
-		e: errFmtSvc,
+		l:  logBuilder.NewSlogNamedLoggerEntry(redisNameSpace),
+		lh: nil,
+		e:  errFmtSvc,
 		params: &ConnectionParams{
 			redisConfigService: cfg,
 			sslMode:            "",

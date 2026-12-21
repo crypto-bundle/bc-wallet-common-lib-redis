@@ -59,6 +59,10 @@ type redisConfigService interface {
 	GetMaxConnectionAge() time.Duration
 }
 
+type loggerHelperService interface {
+	ErrorAttr(err error) slog.Attr
+}
+
 type loggerFabricService interface {
 	NewSlogLoggerEntry(fields ...any) *slog.Logger
 	NewSlogNamedLoggerEntry(named string, fields ...any) *slog.Logger
