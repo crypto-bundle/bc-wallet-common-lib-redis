@@ -1,5 +1,10 @@
 # Change Log
 
+## [Unreleased]
+### Changed
+* Migrated the linting configuration to golangci-lint v2
+* Aligned the linting configuration Go version with the module toolchain
+
 ## [v0.0.12] - 21.12.2026
 ### Changed
 * Bumped indirect dependencies to fix moderate Dependabot vulnerabilities:
